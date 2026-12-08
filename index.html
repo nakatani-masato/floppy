@@ -1,0 +1,612 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FLOPPY — ベーマガ再現 (FM-7, 1989年9月号)</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:#101018; color:#eee; font-family: system-ui, sans-serif; display:flex; flex-direction:column; align-items:center; }
+  h1 { font-size:15px; margin:10px 0 2px; font-weight:600; }
+  .sub { font-size:11px; color:#99a; margin-bottom:8px; text-align:center; padding:0 8px; }
+  #wrap { width:min(97vw, 640px); }
+  canvas { width:100%; height:auto; display:block; background:#000; border-radius:6px; touch-action:none; image-rendering:pixelated; }
+  .controls { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin:10px 0 4px; align-items:center; }
+  .controls button { font-size:17px; padding:10px 14px; border-radius:8px; border:1px solid #445; background:#223; color:#eee; cursor:pointer; min-width:56px; }
+  .controls button:active { background:#446; }
+  .dpad { display:grid; grid-template-columns:56px 56px 56px; grid-template-rows:48px 48px 48px; gap:4px; justify-content:center; margin:8px 0 2px; }
+  .dpad button { font-size:18px; border-radius:8px; border:1px solid #445; background:#223; color:#eee; cursor:pointer; }
+  .dpad button:active { background:#446; }
+  .dpad .dpad-center { display:block; }
+  .giveup { display:flex; justify-content:center; margin:18px 0 2px; padding-top:14px; border-top:1px solid #334; }
+  .giveup button { font-size:14px; padding:9px 22px; border-radius:8px; border:1px solid #855; background:#322; color:#fbb; cursor:pointer; }
+  .giveup button:active { background:#533; }
+  .row { display:flex; flex-wrap:wrap; gap:10px; justify-content:center; align-items:center; margin:6px 0; font-size:13px; }
+  .row button { font-size:14px; padding:8px 14px; border-radius:8px; border:1px solid #445; background:#234; color:#eee; cursor:pointer; }
+  label { display:flex; gap:4px; align-items:center; cursor:pointer; }
+  .note { font-size:11px; color:#889; max-width:640px; padding:4px 10px 16px; line-height:1.5; }
+</style>
+</head>
+<body>
+<h1>FLOPPY（フロッピー）</h1>
+<div class="sub">マイコンBASICマガジン 1989年9月号 / FM-7・77 (F-BASIC V3.0) / ミドリノタヌキ<br>フロッピーをディスク・ドライブの上まで運ぼう — アクション・パズル全5面</div>
+<div id="wrap">
+  <canvas id="cv" width="640" height="560"></canvas>
+  <div class="dpad">
+    <span></span><button id="btnUp" title="8キー: 上">▲</button><span></span>
+    <button id="btnLeft" title="4キー: 左">◀</button><span class="dpad-center" aria-hidden="true"></span><button id="btnRight" title="6キー: 右">▶</button>
+    <span></span><button id="btnDown" title="2キー: 下">▼</button><span></span>
+  </div>
+  <div class="row">
+    <button id="startBtn">スタート</button>
+    <button id="continueBtn" style="display:none">つづきから</button>
+  </div>
+  <div class="row">
+    <label><input type="checkbox" id="soundTgl" checked> サウンド</label>
+    <label><input type="checkbox" id="seTgl" checked> SE</label>
+    <label><input type="checkbox" id="fixTgl"> バグ修正</label>
+  </div>
+  <div class="giveup">
+    <button id="btnGiveUp" title="Gキー: ギブアップ（残機-1・同じ面をやり直し）">G ギブアップ</button>
+  </div>
+  <div class="note">
+    遊び方: ポンペン（自機）を動かし、フロッピーを押してディスク・ドライブの真上まで運び、落とし込めば面クリア（横からは入れられません）。
+    カン（缶）は横に押せます（重なっている一番下のカンと、2個同時は押せません）。押したカンとフロッピーは下に落ちます。
+    敵ジッチョの上にカンを落とすとフルーツに変わります。フルーツを2つ集めると1UP（最大3人）。
+    敵やフロッピーに敵がふれたり、フロッピーの上にカンを落とすと1人減ります。残り0でゲームオーバー。
+    キーボード: 2/4/6/8 または矢印キー / WASD、G=ギブアップ。原作に常時BGMはありません（ジングルとSEのみ）。ポーズ機能は原作にないため未実装です。
+  </div>
+</div>
+
+<script id="game-logic">
+"use strict";
+/* =====================================================================
+   FLOPPY core logic (DOM-free) — FM-7 F-BASIC listing lines 10-2170
+   Field: 18x10 cells, values 0-7 (see FINDINGS_phase3.md §1.1).
+   No continuous BGM exists in the original: all sound is event-driven
+   PLAY jingles/SE (listing §4). Line 790 PLAY T$+E$+F$ uses undefined
+   string variables = empty string = silence; reproduced as silence.
+   ===================================================================== */
+const FLOPPY_DATA = {"stages":[[[0,0,1,1,0,1,0,1,0,1,0,0,0,1,0,1,6,6],[0,1,6,1,0,1,0,5,0,2,0,0,0,1,0,1,6,6],[1,6,6,1,0,1,0,1,0,1,1,0,0,1,0,5,0,6],[0,1,6,1,0,0,0,1,0,5,0,5,0,1,0,1,1,1],[0,1,6,0,0,0,1,1,0,1,7,5,0,1,0,0,5,0],[0,1,6,1,0,1,6,1,4,1,1,1,0,1,0,0,1,0],[0,1,6,1,0,0,1,1,0,1,6,1,0,1,1,1,1,0],[0,1,6,1,0,0,0,1,0,1,1,0,0,0,5,0,5,0],[1,6,6,6,1,0,0,0,3,1,0,1,0,0,1,0,1,0],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,2,0,0,5,0,0,0,0,0,0,0,0,5,0,0,0],[0,0,1,1,1,1,1,7,0,0,5,0,0,0,5,0,0,0],[0,0,5,0,0,0,0,1,0,0,1,1,1,0,1,1,0,0],[0,0,5,0,0,5,0,0,0,0,0,0,1,1,0,1,0,0],[0,0,1,1,1,1,1,0,1,0,3,0,0,0,0,1,0,0],[0,0,1,0,0,0,0,1,0,0,1,0,0,0,0,1,4,0],[0,0,1,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,5,0,0,0,2,0,1,0,0,5,0,0,0,5,0,1,0],[0,5,0,0,0,1,1,1,0,1,1,1,0,1,1,1,0,0],[0,1,1,0,0,0,0,0,0,0,0,0,0,5,0,0,0,5],[0,0,0,0,0,1,1,1,0,1,1,0,0,1,1,1,0,1],[0,5,0,1,1,0,0,0,0,0,0,0,0,4,1,0,0,5],[1,1,0,1,0,0,0,7,0,1,1,1,0,0,1,0,0,1],[0,0,0,0,5,0,1,1,1,0,0,0,0,0,0,0,0,0],[0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,3,1,1]],[[0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,0],[0,5,0,5,0,0,2,0,1,0,1,1,0,0,0,1,1,0],[0,1,1,1,0,0,6,0,5,0,0,0,1,1,1,1,0,0],[0,0,0,0,0,0,1,0,3,1,1,0,1,0,5,0,0,1],[0,5,0,5,0,0,5,0,1,0,1,0,1,0,5,0,1,1],[0,1,1,1,1,7,1,0,1,0,1,0,0,0,1,0,0,0],[0,0,0,0,1,1,1,4,0,0,0,5,0,5,0,1,1,0],[1,0,1,0,1,0,0,0,1,1,1,1,0,5,0,0,1,0],[0,0,1,0,0,0,0,5,0,0,0,0,0,1,1,0,0,0],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]],[[0,0,0,0,1,1,6,6,6,6,6,1,1,0,0,0,0,0],[0,0,2,0,0,0,1,6,6,6,1,0,0,5,0,0,0,0],[0,0,1,1,0,0,0,1,1,1,0,0,0,1,1,0,0,0],[0,0,0,0,5,0,0,0,0,5,0,0,1,0,1,0,0,0],[0,5,0,0,5,0,1,0,1,1,0,0,5,0,0,0,0,0],[0,1,0,0,1,1,1,7,0,1,0,1,1,1,1,1,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[1,1,0,1,0,5,0,0,1,1,1,1,0,1,1,3,1,0],[0,0,0,5,0,1,0,0,0,0,0,5,0,0,4,1,0,0],[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]]],"sprites":{"TA%":[[3,3,3,3,3,3,3,0,0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,0,0,2,2,2,2,3,3,3],[2,2,3,3,3,3,3,0,0,2,2,2,2,2,2,2,2,2,3,3,3,3,3,0,0,2,2,2,2,2,2,2],[2,2,2,2,2,2,3,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,3,0,0,2,2,2,2,2,2,2],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,0,0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,0],[0,2,2,2,2,2,2,2,2,2,3,3,3,3,3,0,0,2,2,2,2,2,2,2,2,2,3,3,3,3,3,0],[0,2,2,2,2,2,2,2,2,2,2,2,2,2,3,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,3,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[3,3,3,3,3,3,3,0,0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,0,0,2,2,2,2,3,3,3],[2,2,3,3,3,3,3,0,0,2,2,2,2,2,2,2,2,2,3,3,3,3,3,0,0,2,2,2,2,2,2,2],[2,2,2,2,2,2,3,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,3,0,0,2,2,2,2,2,2,2],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,0,0,2,2,2,2,3,3,3,3,3,3,3,3,3,3,0],[0,2,2,2,2,2,2,2,2,2,3,3,3,3,3,0,0,2,2,2,2,2,2,2,2,2,3,3,3,3,3,0],[0,2,2,2,2,2,2,2,2,2,2,2,2,2,3,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,3,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],"KA%":[[7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6,7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6],[6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0,6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0],[0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6,0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,6,0,6,0,6,7,6,7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6,7,6,7,6,7,6,7,0],[0,7,6,0,6,0,6,0,6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0,6,0,6,7,6,7,6,0],[0,6,0,6,0,6,0,6,0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6,0,6,0,6,0,6,7,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6,7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6],[6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0,6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0],[0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6,0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,6,0,6,0,6,7,6,7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6,7,6,7,6,7,6,7,0],[0,7,6,0,6,0,6,0,6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0,6,0,6,7,6,7,6,0],[0,6,0,6,0,6,0,6,0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6,0,6,0,6,0,6,7,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],"SHI%":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,0,0],[0,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,7,0,0,0,0,0,0,0,0],[0,0,7,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,0,6,6,6,7,0,0],[0,0,7,0,7,0,7,0,7,0,7,7,0,0,0,0,0,0,0,7,7,0,7,7,0,0,6,6,6,7,0,0],[0,0,7,7,0,7,0,7,0,7,0,0,0,0,0,0,0,0,0,0,0,7,0,7,0,0,0,0,0,0,0,0],[0,0,7,0,7,0,7,0,7,0,0,0,0,0,0,0,0,0,0,0,0,0,7,0,7,0,7,0,7,7,0,0],[0,0,7,7,0,7,0,7,7,0,0,0,0,0,0,0,0,0,0,0,0,0,7,7,0,7,0,7,0,7,0,0],[0,0,7,0,7,0,7,0,7,7,0,0,0,0,0,0,0,0,0,0,0,7,7,0,7,0,7,0,7,7,0,0],[0,0,7,7,0,7,0,7,0,7,7,7,0,0,0,0,0,0,0,7,7,7,0,7,0,7,0,7,0,7,0,0],[0,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,7,0,0],[0,0,7,7,0,7,0,7,0,7,0,7,7,0,0,0,0,0,7,7,0,7,0,7,0,7,0,7,0,7,0,0],[0,0,7,0,7,0,7,0,7,0,7,0,7,0,0,0,0,0,7,0,7,0,7,0,7,0,7,0,7,7,0,0],[0,0,7,7,0,7,0,7,0,7,0,7,7,0,0,0,0,0,7,7,0,7,0,7,0,7,0,7,0,7,0,0],[0,0,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],"U%":[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],[0,0,0,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,0,0],[0,0,6,6,6,6,6,7,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,7,0,0],[0,0,6,2,2,2,6,7,0,7,7,7,7,7,7,7,7,0,7,0,7,7,7,7,7,7,7,7,0,7,0,0],[0,0,6,2,2,2,6,7,0,7,7,7,0,0,7,7,7,0,7,0,7,7,7,0,0,7,7,7,0,7,0,0],[0,0,6,6,6,6,6,7,0,0,7,7,0,0,7,7,0,0,7,0,0,7,7,0,0,7,7,0,0,7,0,0],[0,0,7,0,7,0,7,7,0,7,0,7,0,0,7,0,7,0,7,0,7,0,7,0,0,7,0,7,0,7,0,0],[0,0,7,7,0,7,0,7,0,0,7,0,0,0,0,7,0,0,7,0,0,7,0,0,0,0,7,0,0,7,0,0],[0,0,7,0,7,0,7,7,0,7,0,7,0,0,7,0,7,0,7,0,7,0,7,0,0,7,0,7,0,7,0,0],[0,0,7,7,0,7,0,7,0,2,2,0,0,0,0,7,0,0,7,0,2,2,0,0,0,0,7,0,0,7,0,0],[0,0,7,0,7,0,7,7,0,2,2,7,0,0,7,7,7,0,7,0,2,2,7,0,0,7,7,7,0,7,0,0],[0,0,7,7,0,7,0,7,0,2,2,7,0,0,7,7,7,0,7,0,2,2,7,0,0,7,7,7,0,7,0,0],[0,0,7,0,7,0,7,7,0,7,7,7,7,7,7,7,7,0,7,0,7,7,7,7,7,7,7,7,0,7,0,0],[0,0,7,7,0,7,0,7,0,0,0,0,0,0,0,0,0,0,7,0,0,0,0,0,0,0,0,0,0,7,0,0],[0,0,0,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,7,0,0,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],"CHI%":[[7,6,7,6,7,6,7,0,0,0,1,4,1,4,1,4,1,4,1,4,1,4,0,0,0,6,0,6,0,6,7,6],[6,0,6,7,6,7,0,0,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,4,0,0,6,0,6,0,6,0],[0,6,0,6,0,0,0,4,1,4,7,7,7,7,7,4,4,7,7,7,7,7,1,4,1,0,0,6,0,6,0,6],[0,0,0,0,0,0,4,1,4,1,7,7,7,7,7,7,7,7,7,7,7,7,4,1,4,1,0,0,0,0,0,0],[0,6,0,0,0,4,1,4,1,7,7,7,0,0,7,7,7,0,0,7,7,7,7,4,1,4,4,0,7,6,7,6],[0,7,0,0,4,4,4,1,7,7,7,7,0,0,7,7,7,0,0,7,7,7,7,7,4,1,4,0,0,7,6,0],[0,6,0,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,0,0,0,6],[0,0,0,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,1,4,0,0,0],[7,4,1,4,1,4,1,4,0,0,1,4,1,4,1,4,1,4,1,4,1,4,0,0,1,4,1,4,1,4,0,6],[4,1,4,1,4,1,4,0,0,1,4,7,7,7,7,7,7,7,7,7,7,1,4,0,0,1,4,1,4,1,4,0],[0,4,1,4,1,0,0,4,1,7,7,7,7,7,7,7,7,7,7,7,7,7,7,4,0,0,1,4,1,4,1,6],[0,1,4,1,0,0,4,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,0,0,1,4,1,0,0],[0,6,0,4,0,0,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,4,0,0,0,0,6],[6,0,0,0,2,2,2,2,2,2,3,3,3,3,7,7,7,7,2,2,2,2,2,2,3,3,3,3,0,0,6,0],[0,6,0,2,2,2,2,2,2,2,2,2,2,3,3,0,0,2,2,2,2,2,2,2,2,2,2,3,3,0,7,6],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],"DA%":[[7,6,7,6,7,6,7,0,0,6,0,0,0,5,5,5,5,5,5,0,0,0,7,0,0,6,0,6,0,6,7,6],[6,0,6,7,6,7,6,0,0,0,0,5,5,0,5,7,7,7,5,5,5,0,0,0,0,7,6,0,6,0,6,0],[0,6,0,6,0,6,7,0,0,0,5,5,0,5,0,5,5,7,7,7,5,5,0,0,0,6,0,6,0,6,0,6],[0,0,0,0,0,0,0,0,0,0,5,0,5,0,5,5,5,5,7,7,5,5,0,0,0,0,0,0,0,0,0,0],[0,6,0,6,0,6,7,6,7,6,0,5,0,5,0,5,7,7,5,5,5,0,0,6,7,6,7,6,7,6,7,0],[0,7,6,0,6,0,6,0,6,0,0,0,7,5,5,5,5,5,5,7,0,0,6,0,6,0,6,7,6,7,6,0],[0,6,0,6,0,6,0,6,0,0,0,7,7,7,0,0,0,0,7,7,7,0,0,6,0,6,0,6,0,6,7,0],[0,0,0,0,0,0,0,0,0,0,7,7,7,0,0,0,0,0,0,7,7,7,0,0,0,0,0,0,0,0,0,0],[7,6,7,6,0,0,0,0,0,7,7,7,0,0,7,6,7,6,0,0,7,7,7,0,0,0,0,0,0,6,7,6],[6,0,0,0,5,5,5,5,5,5,7,0,0,0,6,0,6,0,6,0,0,7,5,5,5,5,5,5,0,0,0,0],[0,0,5,5,0,5,7,7,7,5,5,5,0,0,0,0,0,0,0,0,5,0,5,0,7,7,7,5,5,5,0,0],[0,5,5,0,5,0,5,5,7,7,7,5,5,7,7,7,7,7,7,5,0,5,0,5,5,5,7,7,7,5,5,0],[0,5,0,5,0,5,5,5,5,7,7,5,5,0,0,0,0,0,0,5,5,0,5,0,5,5,5,7,7,5,5,0],[0,0,5,0,5,0,5,7,7,5,5,5,0,0,6,0,0,7,6,0,5,5,0,5,0,7,7,5,5,5,0,6],[0,6,0,0,5,5,5,5,5,5,0,0,0,6,7,0,0,6,0,6,0,0,5,5,5,5,5,5,0,0,0,7],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]],"JI%":[[7,6,7,0,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,0,6,7,6],[6,0,6,0,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,7,7,2,2,2,2,0,0,6,0],[0,6,0,0,2,2,7,2,2,7,7,7,2,2,2,2,2,2,2,2,2,2,7,2,2,2,7,2,0,6,0,6],[0,0,0,0,2,2,7,2,2,7,2,2,7,7,2,2,2,2,2,2,2,2,7,2,2,2,7,2,0,0,0,0],[0,6,0,0,2,2,7,2,2,7,2,2,2,2,7,2,2,2,2,2,2,7,2,2,2,2,7,2,0,6,7,0],[0,7,6,0,2,2,7,2,2,7,2,2,2,2,2,7,2,2,2,2,2,7,2,2,2,2,7,2,0,7,6,0],[0,6,0,0,2,2,2,2,2,2,2,7,2,2,2,2,2,2,2,2,7,7,2,2,2,2,7,2,0,6,7,0],[0,0,0,0,2,2,2,2,2,2,7,2,2,2,2,2,2,2,2,2,7,7,2,2,2,2,7,2,0,0,0,0],[7,6,7,0,2,2,2,2,2,2,2,7,2,2,2,2,2,2,2,7,7,2,2,2,2,2,7,2,0,6,7,6],[6,0,6,0,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,7,7,2,2,2,2,2,2,2,0,0,6,0],[0,6,0,0,2,2,2,7,7,7,7,7,7,7,7,2,2,2,2,7,7,2,2,2,2,2,7,2,0,6,0,6],[0,0,0,0,2,2,2,7,2,2,2,2,2,2,7,2,2,2,7,7,7,2,2,2,2,2,7,2,0,0,0,0],[0,6,0,0,2,2,2,7,2,2,2,2,2,2,7,2,2,2,7,7,7,7,2,2,2,2,2,2,0,6,7,0],[0,7,6,0,2,2,2,7,2,2,2,2,2,2,7,2,2,7,7,7,7,7,2,2,2,2,7,2,0,7,6,0],[0,6,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,2,7,7,7,7,7,2,2,2,2,2,0,6,7,0],[0,0,0,0,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,7,0,0,0,0]],"CHO%":[[7,6,7,6,7,6,7,0,0,6,0,6,0,6,7,6,7,0,0,4,4,4,4,4,4,0,0,0,0,0,0,6],[6,0,6,7,6,7,6,0,0,7,6,0,6,0,6,0,6,0,0,0,0,0,0,4,4,4,4,4,4,0,0,0],[0,6,0,6,0,6,7,0,0,6,0,6,0,6,0,6,0,0,0,0,0,4,4,4,4,0,0,0,0,0,0,6],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,4,4,4,0,4,4,0,0,0,0,0,0,0,0],[0,0,0,0,0,0,2,2,2,2,2,2,2,4,4,4,4,0,0,0,0,4,4,0,0,0,7,6,7,6,7,0],[0,0,0,2,2,2,2,2,0,0,4,4,4,2,2,2,0,0,0,0,0,4,0,0,0,0,0,0,0,7,6,0],[0,0,2,2,7,2,2,2,2,2,2,0,0,2,0,0,0,2,2,2,4,4,2,2,2,2,2,0,0,0,0,0],[0,2,2,7,2,2,2,2,2,2,2,2,2,0,0,2,2,2,0,0,4,0,0,2,2,2,2,2,2,0,0,0],[0,2,2,7,2,2,2,2,2,2,2,2,0,0,2,2,2,2,2,2,2,2,2,2,2,7,7,2,2,2,0,0],[0,2,2,2,7,2,2,2,2,2,2,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,7,7,2,2,2,0],[0,0,2,2,2,2,2,2,2,2,2,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,2,7,2,2,2,0],[0,0,0,0,2,2,2,7,2,2,2,0,0,2,2,2,2,2,2,2,2,2,2,2,2,2,2,7,2,2,2,0],[0,6,0,0,0,0,2,2,2,2,2,2,0,0,2,2,2,2,2,2,2,2,2,2,2,2,7,2,2,2,0,0],[0,7,6,0,6,0,0,0,0,0,0,0,0,0,0,2,2,2,2,2,2,2,7,7,2,2,2,2,2,0,0,0],[0,6,0,6,0,6,0,6,0,6,0,6,0,6,0,0,0,2,2,2,2,2,2,2,2,2,2,0,0,0,7,0],[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0]]},"stage_starts":[{"stage":1,"player":[10,4],"enemy":[8,5],"restore_line":1520},{"stage":2,"player":[7,2],"enemy":[16,6],"restore_line":1590},{"stage":3,"player":[7,6],"enemy":[13,5],"restore_line":1640},{"stage":4,"player":[5,5],"enemy":[7,6],"restore_line":1700},{"stage":5,"player":[7,5],"enemy":[14,8],"restore_line":1760}]};
+const CELL_SPRITE = ["KA%", "TA%", "SHI%", "U%", "DA%", "JI%", "CHO%", "CHI%"]; // by cell value 0..7
+const ENEMY_POLLS_PER_STEP = 3; // lines 90-150: enemy acts once per 3 INKEY$ poll cycles
+
+/* ================= MML parser (F-BASIC PLAY subset) =================
+   Returns {events:[{midi,beats}], tempo}. A bare "O" with no number is a
+   no-op keeping the current octave (Phase 3 decision for line 650's
+   "ER32O R32": the parser here reads no digits and leaves oct unchanged). */
+function parseMML(str, defLen0) {
+  const events = [];
+  let oct = 4, defLen = defLen0 || 4, i = 0, tempo = 120;
+  const NOTE = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
+  function readNum() { let n = ""; while (i < str.length && str[i] >= "0" && str[i] <= "9") n += str[i++]; return n === "" ? null : parseInt(n, 10); }
+  function readDur(def) {
+    let len = readNum(); let base;
+    if (len === null) base = 4 / def; else base = 4 / len;
+    let beats = base, add = base;
+    while (str[i] === ".") { add /= 2; beats += add; i++; }
+    return beats;
+  }
+  while (i < str.length) {
+    const ch = str[i];
+    if (ch === "O") { i++; const n = readNum(); if (n !== null) oct = n; }
+    else if (ch === "L") { i++; const n = readNum(); if (n !== null) defLen = n; }
+    else if (ch === "T") { i++; const n = readNum(); if (n !== null) tempo = n; }
+    else if (ch === "V" || ch === "M" || ch === "S") { i++; readNum(); }
+    else if (ch === ">") { i++; oct++; }
+    else if (ch === "<") { i++; oct--; }
+    else if (ch === "R") { i++; events.push({ midi: null, beats: readDur(defLen) }); }
+    else if (NOTE[ch] !== undefined) {
+      i++; let semi = NOTE[ch];
+      if (str[i] === "#" || str[i] === "+") { semi++; i++; } else if (str[i] === "-") { semi--; i++; }
+      const beats = readDur(defLen);
+      events.push({ midi: (oct + 1) * 12 + semi, beats });
+    }
+    else i++;
+  }
+  return { events, tempo };
+}
+
+/* ================= Game core ================= */
+function createGame(storage) {
+  const store = storage || { get(k) { return null; }, set(k, v) {}, del(k) {} };
+  const G = {
+    mode: "title", // title, play, gameover, gameend
+    PA: 1, MA: 3, FA: 0, FM: 0, F: 0, KA: 0,
+    X: 0, Y: 0, TX: 0, TY: 0, FX: 0, FY: 0,
+    grid: null, events: [], bugFix: false,
+  };
+  function emit(e) { G.events.push(e); }
+  function drainEvents() { const e = G.events; G.events = []; return e; }
+  // Out-of-range reads behave as wall(1): the original bottom row is all
+  // walls, so this never differs in real stages (see bug B8 note in move()).
+  function cell(x, y) { if (x < 0 || x > 17 || y < 0 || y > 9 || !G.grid) return 1; return G.grid[y][x]; }
+  function setCell(x, y, v) { G.grid[y][x] = v; }
+
+  function save() {
+    if (G.mode !== "play" || !G.grid) return;
+    store.set("floppy_save", JSON.stringify({ PA: G.PA, MA: G.MA, FA: G.FA, FM: G.FM, grid: G.grid, X: G.X, Y: G.Y, TX: G.TX, TY: G.TY, FX: G.FX, FY: G.FY }));
+  }
+  function hasSave() { try { return !!store.get("floppy_save"); } catch (e) { return false; } }
+
+  function loadStage(pa) { // lines 1330-1510
+    G.PA = pa; G.FM = 0; G.F = 0; G.KA = 0;
+    G.grid = FLOPPY_DATA.stages[pa - 1].map(r => r.slice());
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 18; x++) {
+      const v = G.grid[y][x];
+      if (v === 7) { G.X = x; G.Y = y; }
+      else if (v === 4) { G.TX = x; G.TY = y; }
+      else if (v === 2) { G.FX = x; G.FY = y; }
+    }
+  }
+  function newGame() { // line 1160: PA=1, MA=3, FA=0
+    G.PA = 1; G.MA = 3; G.FA = 0;
+    loadStage(1); G.mode = "play"; emit("start"); save();
+  }
+  function continueGame() {
+    let sv = null;
+    try { sv = JSON.parse(store.get("floppy_save") || "null"); } catch (e) { sv = null; }
+    if (!sv || !sv.grid) { newGame(); return; }
+    G.PA = sv.PA; G.MA = sv.MA; G.FA = sv.FA; G.FM = sv.FM || 0; G.F = 0; G.KA = 0;
+    G.grid = sv.grid.map(r => r.slice());
+    G.X = sv.X; G.Y = sv.Y; G.TX = sv.TX; G.TY = sv.TY; G.FX = sv.FX; G.FY = sv.FY;
+    G.mode = "play"; emit("start");
+  }
+  function anyKey() { // title (1140), game-over restart (760), game-end (web convenience)
+    if (G.mode === "title") newGame();
+    else if (G.mode === "gameover") { G.PA = 1; G.MA = 3; G.FA = 0; loadStage(1); G.mode = "play"; emit("start"); save(); }
+    else if (G.mode === "gameend") { G.mode = "title"; emit("title"); }
+    // DEVIATION (web convenience): the original GAME END screen loops
+    // forever at line 830 (GOTO 830) with no key input. Here any key/tap
+    // returns to the title screen so the web version stays usable.
+  }
+
+  function die() { // lines 580-630 / 720
+    G.MA -= 1;
+    if (G.MA <= 0) {
+      G.MA = 0; G.mode = "gameover"; emit("gameover"); store.del("floppy_save"); return;
+    }
+    emit("death");
+    loadStage(G.PA); // same stage reloaded; PA and FA are kept (lines 620-630, bug/quirk B9)
+    save();
+  }
+  function giveUp() { if (G.mode === "play") die(); } // line 100: "G" -> 580
+
+  function stageClear() { // lines 640-660 / 770
+    emit("clear");
+    G.PA += 1;
+    if (G.PA >= 6) { G.PA = 6; G.mode = "gameend"; emit("gameend"); store.del("floppy_save"); return; }
+    loadStage(G.PA); save();
+  }
+
+  function doMovePlayer(VX, VY, ev) { // lines 200-210 pattern
+    setCell(G.X, G.Y, 0);
+    G.X += VX; G.Y += VY;
+    setCell(G.X, G.Y, 7);
+    if (ev) emit(ev);
+  }
+
+  function finishCan() { // line 350: landing sound only if it fell
+    if (G.KA === 1) { emit("land"); G.KA = 0; }
+    save();
+  }
+
+  function pushCan(VX) { // lines 220-350
+    const cx = G.X + VX, cy = G.Y;
+    const above = cell(cx, cy - 1);
+    if (!(above === 0 || above === 1)) return; // line 230: can with something (not wall) above cannot be pushed
+    if (!(cx > 0 && cx < 17)) return;          // line 240: edge columns cannot be pushed
+    if (cell(cx + VX, cy) !== 0) return;       // line 250: destination must be empty (no double push)
+    // line 260: player advances, can moves one cell sideways
+    setCell(G.X, G.Y, 0); G.X = cx; setCell(G.X, G.Y, 7);
+    let RX = cx + VX, RY = cy; setCell(RX, RY, 5);
+    // Line 270: wall below -> GOTO 150 at once, with NO landing sound and
+    // KA left untouched (KA is only reset at line 350 after a fall-stop;
+    // the crush path at 340 also leaves KA as-is). Do not reset KA here.
+    if (cell(RX, RY + 1) === 1) { save(); return; }
+    while (cell(RX, RY + 1) === 0) {                     // lines 280-290: fall
+      G.KA = 1; setCell(RX, RY, 0); RY++; setCell(RX, RY, 5);
+    }
+    const below = cell(RX, RY + 1);                      // line 300
+    if (below === 4) {                                   // lines 310-340: crush enemy -> fruit
+      emit("crush");
+      setCell(G.TX, G.TY, 0); G.FM = 1;
+      while (cell(RX, RY + 1) === 0) { setCell(RX, RY, 0); RY++; setCell(RX, RY, 5); }
+      setCell(RX, RY, 6);
+      save(); return;
+    }
+    if (below === 2) { die(); return; }                  // line 300: can on floppy = death
+    finishCan();
+  }
+
+  function pushFloppy(VX) { // lines 420-500 (note: NO above-cell check, unlike cans)
+    const fx0 = G.X + VX, fy = G.Y;
+    if (!(fx0 > 0 && fx0 < 17)) return;                  // line 430
+    if (cell(fx0 + VX, fy) !== 0) return;                // line 440
+    setCell(G.X, G.Y, 0); G.X = fx0; setCell(G.X, G.Y, 7);
+    let FX = fx0 + VX, FY = fy; setCell(FX, FY, 2);
+    while (cell(FX, FY + 1) === 0) { setCell(FX, FY, 0); FY++; setCell(FX, FY, 2); } // lines 470-480
+    G.FX = FX; G.FY = FY;
+    if (cell(FX, FY + 1) === 3) { stageClear(); return; } // line 490: drive below -> clear
+    if (cell(FX, FY + 1) === 4) { die(); return; }        // line 500: enemy below floppy = death
+    save();
+  }
+
+  function takeFruit(VX, VY) { // lines 360-410, 670-710
+    const above = cell(G.X + VX, G.Y - 1);               // line 370 (literal: Y-1, not Y+VY-1)
+    if (above === 5 || above === 2) return;              // can/floppy above the fruit blocks pickup
+    doMovePlayer(VX, VY, "fruit");                       // line 380
+    G.FA += 1;                                           // line 390
+    if (G.FA >= 2) {                                     // line 670: 1UP (capped at MA=3, fruit still consumed)
+      G.FA = 0;
+      if (G.MA < 3) { G.MA += 1; emit("oneup"); }
+    }
+    save();
+  }
+
+  function chrCheck(VX, VY) { // lines 160-190, branch order is significant
+    const diag = cell(G.X + VX, G.Y + VY);
+    if (diag === 0) { doMovePlayer(VX, VY, "move"); save(); return; } // line 170 -> 200
+    if (cell(G.X + VX, G.Y) === 5) { pushCan(VX); return; }           // line 170 -> 220 (horizontal only in effect)
+    if (diag === 6) { takeFruit(VX, VY); return; }                    // line 180 -> 360
+    if (cell(G.X + VX, G.Y) === 2) { pushFloppy(VX); return; }        // line 180 -> 420
+    if (diag === 4) { die(); return; }                                // line 190 -> 580
+    // anything else (wall 1, drive 3): no movement (line 190 ELSE)
+  }
+
+  function move(dir) { // lines 100-140 key gates
+    if (G.mode !== "play") return;
+    if (dir === "left") { if (!(G.X > 0)) return; chrCheck(-1, 0); }
+    else if (dir === "right") { if (!(G.X < 17)) return; chrCheck(1, 0); }
+    else if (dir === "up") { if (!(G.Y > 0)) return; chrCheck(0, -1); }
+    else if (dir === "down") {
+      // Line 140 has NO lower-bound check, unlike the other three keys (bug B8).
+      // Original behaviour is kept when the bug-fix toggle is OFF; the toggle
+      // adds the missing Y<9 gate. (In real stages row 9 is all walls, so the
+      // missing check is unreachable in normal play — FINDINGS §7 B8.)
+      if (G.bugFix && !(G.Y < 9)) return;
+      chrCheck(0, 1);
+    }
+  }
+
+  function moveEnemyTo(nx, ny) { // lines 540/550/570 pattern
+    emit("walk");
+    setCell(G.TX, G.TY, 0); G.TX = nx; G.TY = ny; setCell(G.TX, G.TY, 4);
+  }
+  function enemyStep() { // lines 510-560, implemented literally
+    if (G.mode !== "play" || G.FM === 1) return;
+    const TVX = Math.sign(G.X - G.TX), TAX = Math.abs(G.X - G.TX);
+    const TVY = Math.sign(G.Y - G.TY), TAY = Math.abs(G.Y - G.TY);
+    // Lines 540/550: move into 0, death on 7/2, otherwise fall through.
+    // Line 560: move into 0 ONLY — there is NO death check at 560, so when
+    // the vertical-first path (550 blocked) retries horizontally at 560 and
+    // the side cell is the player/floppy, the enemy simply stays put.
+    function attempt(axis, withDeath) {
+      const t = axis === "H" ? cell(G.TX + TVX, G.TY) : cell(G.TX, G.TY + TVY);
+      if (t === 0) {
+        if (axis === "H") moveEnemyTo(G.TX + TVX, G.TY); else moveEnemyTo(G.TX, G.TY + TVY);
+        return "moved";
+      }
+      if (withDeath && (t === 7 || t === 2)) return "death";
+      return "blocked";
+    }
+    const order = TAX >= TAY
+      ? [["H", true], ["V", true], ["H", false]]  // 530 -> 540 -> 550 -> 560
+      : [["V", true], ["H", false]];              // 530 -> 550 -> 560
+    let r = "blocked";
+    for (const [axis, withDeath] of order) {
+      r = attempt(axis, withDeath);
+      if (r !== "blocked") break;
+    }
+    if (r === "death") { die(); return; }
+    save();
+  }
+  function poll() { // lines 90-150: F counts poll cycles; at F=3 the enemy acts (510), then F resets via line 90
+    if (G.mode !== "play" || G.FM === 1) return;
+    G.F += 1;
+    if (G.F >= ENEMY_POLLS_PER_STEP) { G.F = 0; enemyStep(); }
+  }
+
+  G.move = move; G.poll = poll; G.enemyStep = enemyStep; G.giveUp = giveUp;
+  G.newGame = newGame; G.continueGame = continueGame; G.anyKey = anyKey;
+  G.loadStage = loadStage; G.hasSave = hasSave; G.save = save;
+  G.drainEvents = drainEvents; G.cell = cell;
+  return G;
+}
+
+if (typeof module !== "undefined" && module.exports) {
+  module.exports = { createGame, parseMML, FLOPPY_DATA, CELL_SPRITE, ENEMY_POLLS_PER_STEP };
+}
+</script>
+
+<script>
+"use strict";
+/* ================= Audio (WebAudio, iOS unlock handling) =================
+   No continuous BGM in the original (FINDINGS §4.4): only the PLAY
+   jingles/SE below, transcribed from the listing (O? resolved as octave O;
+   line 650's bare O is a no-op in parseMML; line 790 T$+E$+F$ is silence). */
+const MML_SOUNDS = {
+  move:     "V8O4L64EG",                                   // line 200
+  crush:    "T140S3M5000O6L8D",                            // line 310
+  land:     "T140S3M5000O6L8D",                            // line 350
+  fruit:    "T140V8L32O5EGB",                              // line 380
+  walk:     "V8O3L64EC",                                   // line 570
+  death:    "V9T115O4L16CR16CEDCR64C.",                    // line 630
+  clear:    "T140V10O3L16AR8O4CR32DR32ER32OR32O3AR32O4L4A", // line 650 (bare O = no-op)
+  oneup:    "T140V7O5CECECECECEC",                         // lines 700-710: loop x5 plays C then E, line 710 adds final C (11 notes)
+  gameover: "T140V10O4L8GR64L16DR64DR64F-R8DRGR64GR64GR64L8G", // line 730
+  end1:     "T140V10O5L4DDEF.L8EDR8L4CO4L8GEL8GL2B+",      // line 780
+  // line 790: PLAY T$+E$+F$ — undefined variables, silence. Nothing is played here.
+  end2:     "O5L4CCL8CL4DEF.R4L8FGAFGAFGL4A.L8GABGABGAL4B.O6L8CDECDEDEFEFGEFGB+.RL16CL8C.", // line 820
+  title:    "T40S3M10000O5L4CEL8FEDCL4C-D+L2E",            // line 1070
+};
+const AudioSys = {
+  ctx: null, soundOn: true, seOn: true,
+  unlock() {
+    if (!this.ctx) { try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { this.ctx = null; } }
+    if (this.ctx && this.ctx.state !== "running") this.ctx.resume();
+  },
+  tone(freq, t0, dur, vol) {
+    if (!this.ctx || this.ctx.state !== "running") return;
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = "square"; o.frequency.value = freq; // FM-7 PSG-like square wave
+    g.gain.setValueAtTime(vol, t0); g.gain.setValueAtTime(vol, t0 + Math.max(dur - 0.02, 0));
+    g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+    o.connect(g); g.connect(this.ctx.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+  },
+  playMML(str, vol, delaySec) {
+    // Returns the sound's total duration (seconds) even when it cannot be
+    // heard yet, so callers can chain sequential jingles (650 -> 780 -> 820).
+    const p = parseMML(str);
+    const beatSec = 60 / (p.tempo || 120);
+    let total = 0;
+    for (const ev of p.events) total += ev.beats * beatSec;
+    if (!this.ctx || this.ctx.state !== "running" || !this.soundOn || !this.seOn) return total;
+    let t = this.ctx.currentTime + 0.03 + (delaySec || 0);
+    for (const ev of p.events) {
+      const d = ev.beats * beatSec;
+      if (ev.midi !== null) this.tone(440 * Math.pow(2, (ev.midi - 69) / 12), t, d * 0.92, vol || 0.05);
+      t += d;
+    }
+    return total;
+  },
+};
+function unlockAudio() { AudioSys.unlock(); }
+document.addEventListener("pointerdown", unlockAudio, true);
+document.addEventListener("click", unlockAudio, true);
+// Line 1070: the title jingle plays while the title screen is shown. At page
+// load the AudioContext is still locked, so play it once on the first
+// unlock that happens while the title is still up.
+let titleJinglePlayed = false;
+function maybeTitleJingle() {
+  if (titleJinglePlayed || game.mode !== "title") return;
+  if (!AudioSys.ctx || AudioSys.ctx.state !== "running") return;
+  titleJinglePlayed = true;
+  AudioSys.playMML(MML_SOUNDS.title, 0.05);
+}
+
+/* ================= DOM / rendering =================
+   Logical canvas 640x560 (house rule: NOT the original 640x200 band).
+   Original field origin (32,32) with 32x16 cells is rescaled: header ~96px,
+   field at (32,96), each cell 32x32 (sprite height doubled: 16 -> 32). */
+const cv = document.getElementById("cv");
+const ctx2 = cv.getContext("2d");
+const PALETTE = ["#000000", "#0000c8", "#c80000", "#c800c8", "#00c800", "#00c8c8", "#c8c800", "#f0f0f0"]; // FM-7: color = B + 2R + 4G
+const FIELD_X = 32, FIELD_Y = 96, CELL = 32;
+const store = {
+  get(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { window.localStorage.setItem(k, v); } catch (e) {} },
+  del(k) { try { window.localStorage.removeItem(k); } catch (e) {} },
+};
+const game = createGame(store);
+window.__floppyGame = game; // for automated tests
+
+// Pre-render each sprite (32x16 source pixels) to a 32x32 canvas (height x2).
+const SPR_CANVAS = {};
+for (const key of Object.keys(FLOPPY_DATA.sprites)) {
+  const c = document.createElement("canvas"); c.width = 32; c.height = 32;
+  const g2 = c.getContext("2d");
+  const grid = FLOPPY_DATA.sprites[key];
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 32; x++) {
+    g2.fillStyle = PALETTE[grid[y][x]];
+    g2.fillRect(x, y * 2, 1, 2);
+  }
+  SPR_CANVAS[key] = c;
+}
+function drawSprite(key, px, py, size) {
+  const s = size || 32;
+  ctx2.drawImage(SPR_CANVAS[key], px, py, s, s);
+}
+function text(str, x, y, size, color, align) {
+  ctx2.fillStyle = color; ctx2.font = "bold " + size + "px monospace";
+  ctx2.textAlign = align || "left"; ctx2.textBaseline = "top";
+  ctx2.fillText(str, x, y);
+}
+function drawHeader() { // lines 840-900, original header x-coordinates kept (canvas is 640 wide)
+  ctx2.fillStyle = "#000"; ctx2.fillRect(0, 0, 640, 88);
+  // line 890: SYMBOL drawn twice offset by 1px (bold effect), color PA+1
+  text("by MIDORINOTANUKI", 64, 12, 15, PALETTE[(game.PA + 1) % 8]);
+  text("by MIDORINOTANUKI", 65, 12, 15, PALETTE[(game.PA + 1) % 8]);
+  text("・ROUND・ " + game.PA, 56, 44, 22, PALETTE[game.PA % 8]);
+  drawSprite("TA%", 384, 28); drawSprite("TA%", 512, 28); // line 850 deco icons
+  // lives (lines 860/600-610/690): filled positions are the rightmost MA of
+  // {416,448,480}; a lost life is erased with KA% (line 610), so empty
+  // positions show the KA% checker, not black.
+  if (oneupBlink && Date.now() > oneupBlink.until) oneupBlink = null;
+  for (const pos of [416, 448, 480]) {
+    const filled = pos >= 480 - (game.MA - 1) * 32;
+    if (filled && oneupBlink && oneupBlink.pos === pos) {
+      const on = Math.floor(Date.now() / 110) % 2 === 0;
+      drawSprite(on ? "CHI%" : "KA%", pos, 28);
+    } else drawSprite(filled ? "CHI%" : "KA%", pos, 28);
+  }
+  // fruit slots (lines 870/400-410): empty slots show KA% (line 870);
+  // FA=1 fills 544 (FA=2 is consumed by the 1UP in the same move).
+  for (const pos of [544, 576]) drawSprite(game.FA >= (pos === 544 ? 1 : 2) ? "CHO%" : "KA%", pos, 28);
+}
+function drawField() {
+  ctx2.fillStyle = "#000"; ctx2.fillRect(0, 0, 640, 560);
+  drawHeader();
+  if (game.grid) {
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 18; x++)
+      drawSprite(CELL_SPRITE[game.grid[y][x]], FIELD_X + x * CELL, FIELD_Y + y * CELL);
+  }
+  text("2/4/6/8・矢印・WASD: 移動   G: ギブアップ", 320, 436, 13, "#889", "center");
+}
+function drawTitle() { // lines 1060-1140; original screen coords mapped Y' = 2Y+32
+  for (let ty = 0; ty < 18; ty++) for (let tx = 0; tx < 20; tx++)
+    drawSprite("TA%", tx * 32, ty * 32); // lines 1080-1100: TA% tile fill
+  // line 1100 GOSUB 1040: header band (32,8)-(607,23) and field (32,32)-(607,191) are cleared to black
+  ctx2.fillStyle = "#000";
+  ctx2.fillRect(32, 48, 576, 30);
+  ctx2.fillRect(32, 96, 576, 320);
+  // line 1110: KA% columns at x=32 and x=320, y=32..191
+  for (let ty = 0; ty < 10; ty++) { drawSprite("KA%", 32, 96 + ty * 32); drawSprite("KA%", 320, 96 + ty * 32); }
+  // lines 1120-1130: header texts (SYMBOL 2x1, double-drawn for bold)
+  for (let i = 0; i <= 3; i++) {
+    text("HIT [ANY] KEY", 150 + i, 42, 19, PALETTE[5]);
+    text("フロッピー By MIDORINOTANUKI", 114 + i, 62, 15, PALETTE[6]);
+  }
+  // legend sprites (lines 920-970) at (32,64/112/160) and (320,64/112/160)
+  const legend = [["CHI%", "PONPEN"], ["SHI%", "FLOPPY"], ["U%", "DISK"], ["DA%", "ジッチョ"], ["JI%", "CAN CAN"], ["CHO%", "FRUIT"]];
+  legend.forEach((it, i) => {
+    const colX = i < 3 ? 32 : 320, rowY = 160 + (i % 3) * 96;
+    drawSprite(it[0], colX, rowY);
+  });
+  // CONNECT arrows (lines 980-1030, color 5), endpoints mapped Y' = 2Y+32
+  ctx2.strokeStyle = PALETTE[5]; ctx2.lineWidth = 2; ctx2.beginPath();
+  const arrows = [
+    [[66, 174], [98, 126], [209, 126]], [[66, 270], [98, 254], [209, 254]], [[66, 366], [98, 414], [209, 414]],
+    [[352, 174], [384, 126], [495, 126]], [[352, 270], [384, 254], [511, 254]], [[352, 366], [384, 414], [495, 414]],
+  ];
+  for (const line of arrows) { ctx2.moveTo(line[0][0], line[0][1]); ctx2.lineTo(line[1][0], line[1][1]); ctx2.lineTo(line[2][0], line[2][1]); }
+  ctx2.stroke();
+  // legend labels (SYMBOL DATA 1310-1320, 2x1, color 7, double-drawn)
+  legend.forEach((it, i) => {
+    const lx = i < 3 ? 114 : 400, ly = [112, 240, 400][i % 3];
+    for (let j = 0; j <= 3; j++) text(it[1], lx + j, ly, 18, PALETTE[7]);
+  });
+  if (game.hasSave()) text("セーブがあります（「つづきから」で再開）", 320, 480, 14, "#aaf", "center");
+}
+function drawGameOver() { // lines 740-750: SYMBOL over the field (no overlay/clear in the original)
+  drawField();
+  // (97,65) "G A M E" and (214,113) "O V E R", 5x4, drawn in color 0 then 2 offset by (0..2,0)
+  text("G A M E", 97, 162, 64, PALETTE[0]);
+  text("G A M E", 99, 162, 64, PALETTE[2]);
+  text("O V E R", 214, 258, 64, PALETTE[0]);
+  text("O V E R", 216, 258, 64, PALETTE[2]);
+  // (135,152) "Hit [ANY] key", 3x2, color 5 then 7 (final pass is white)
+  text("Hit [ANY] key", 135, 336, 30, PALETTE[5]);
+  text("Hit [ANY] key", 137, 336, 30, PALETTE[7]);
+}
+function drawGameEnd() { // lines 800-810: SYMBOL over the stage-5 field (the original does not clear it)
+  drawField();
+  // (152,64)/(96,96)/(64,128), 3x2, first pass color 0, second pass offset +3 in colors 1/4/3
+  text("Thank you !!", 152, 160, 30, PALETTE[0]);
+  text("Thank you !!", 155, 160, 30, PALETTE[1]);
+  text("You are the one !!", 96, 224, 30, PALETTE[0]);
+  text("You are the one !!", 99, 224, 30, PALETTE[4]);
+  text("The most Beautiful !!", 64, 288, 30, PALETTE[0]);
+  text("The most Beautiful !!", 67, 288, 30, PALETTE[3]);
+  // Web convenience (deviation from line 830's infinite loop): tap/key returns to title.
+  text("タップ / キーでタイトルへ", 320, 480, 14, "#889", "center");
+}
+function render() {
+  if (game.mode === "title") drawTitle();
+  else if (game.mode === "gameover") drawGameOver();
+  else if (game.mode === "gameend") drawGameEnd();
+  else drawField();
+  refreshContinue();
+}
+let oneupBlink = null; // {pos, until} for the lines 700-710 icon blink
+function handleEvents() {
+  // Jingles in the original are sequential PLAY statements (e.g. line 650
+  // clear, then 780 end jingle, then 820 melody): chain them with a
+  // cumulative delay instead of scheduling them all at the same instant.
+  let delay = 0;
+  const play = (str, vol) => { delay += AudioSys.playMML(str, vol, delay) || 0; };
+  for (const e of game.drainEvents()) {
+    switch (e) {
+      case "move": play(MML_SOUNDS.move, 0.04); break;
+      case "crush": play(MML_SOUNDS.crush, 0.06); break;
+      case "land": play(MML_SOUNDS.land, 0.06); break;
+      case "fruit": play(MML_SOUNDS.fruit, 0.05); break;
+      case "walk": play(MML_SOUNDS.walk, 0.03); break;
+      case "death": play(MML_SOUNDS.death, 0.06); break;
+      case "clear": play(MML_SOUNDS.clear, 0.06); break;
+      case "oneup":
+        play(MML_SOUNDS.oneup, 0.05);
+        // lines 690-710: the new life icon (MA=1->480, 2->448, 3->416)
+        // blinks CHI%/KA% 5 times, then stays on.
+        oneupBlink = { pos: 480 - (game.MA - 1) * 32, until: Date.now() + 1100 };
+        break;
+      case "gameover": play(MML_SOUNDS.gameover, 0.06); break;
+      case "gameend":
+        play(MML_SOUNDS.end1, 0.06);
+        // line 790 is silence (undefined T$/E$/F$); the line-820 melody follows.
+        play(MML_SOUNDS.end2, 0.06);
+        break;
+      case "title": play(MML_SOUNDS.title, 0.05); break;
+      case "start": break;
+    }
+  }
+}
+
+/* Enemy timing: the original steps the enemy once per 3 INKEY$ poll cycles
+   (lines 90-150) at machine loop speed, which cannot be converted to real
+   time from the listing (FINDINGS §8.1). Tunable constant: the shell polls
+   every ENEMY_POLL_MS, so the enemy steps every 3*ENEMY_POLL_MS = 540ms —
+   at normal key repeat the player moves roughly 3 times per enemy step,
+   matching the article's hint. Adjust ENEMY_POLL_MS to tune difficulty. */
+const ENEMY_POLL_MS = 180;
+setInterval(() => { game.poll(); handleEvents(); render(); }, ENEMY_POLL_MS);
+AudioSys.playMML(MML_SOUNDS.title, 0.05); // no-op until audio is unlocked
+render();
+
+/* ================= Input ================= */
+function refreshContinue() {
+  const b = document.getElementById("continueBtn");
+  if (b) b.style.display = game.hasSave() && game.mode === "title" ? "" : "none";
+}
+function pressDir(dir) {
+  unlockAudio();
+  if (game.mode === "play") { game.move(dir); handleEvents(); render(); }
+  else { maybeTitleJingle(); game.anyKey(); handleEvents(); render(); }
+}
+function bindBtn(id, fn) {
+  const el = document.getElementById(id);
+  // pointerdown ONLY: also listening to click would fire the action twice
+  // per tap (pointerdown, then click) — two moves / two give-ups per tap.
+  el.addEventListener("pointerdown", (ev) => { ev.preventDefault(); fn(); });
+}
+bindBtn("btnUp", () => pressDir("up"));
+bindBtn("btnDown", () => pressDir("down"));
+bindBtn("btnLeft", () => pressDir("left"));
+bindBtn("btnRight", () => pressDir("right"));
+bindBtn("btnGiveUp", () => { unlockAudio(); if (game.mode === "play") { game.giveUp(); handleEvents(); render(); } });
+document.getElementById("startBtn").addEventListener("click", () => { unlockAudio(); game.newGame(); handleEvents(); render(); });
+document.getElementById("continueBtn").addEventListener("click", () => { unlockAudio(); game.continueGame(); handleEvents(); render(); });
+cv.addEventListener("pointerdown", () => { unlockAudio(); if (game.mode !== "play") { maybeTitleJingle(); game.anyKey(); handleEvents(); render(); } });
+const KEYMAP = {
+  "2": "down", "4": "left", "6": "right", "8": "up",
+  "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right", "ArrowUp": "up",
+  "s": "down", "a": "left", "d": "right", "w": "up",
+  "S": "down", "A": "left", "D": "right", "W": "up",
+};
+document.addEventListener("keydown", (ev) => {
+  unlockAudio();
+  if (ev.key === "g" || ev.key === "G") {
+    if (game.mode === "play") { game.giveUp(); handleEvents(); render(); ev.preventDefault(); }
+    return;
+  }
+  const dir = KEYMAP[ev.key];
+  if (dir) { pressDir(dir); ev.preventDefault(); return; }
+  if (game.mode !== "play") { maybeTitleJingle(); game.anyKey(); handleEvents(); render(); }
+});
+document.getElementById("soundTgl").addEventListener("change", (ev) => { AudioSys.soundOn = ev.target.checked; if (AudioSys.soundOn) AudioSys.unlock(); });
+document.getElementById("seTgl").addEventListener("change", (ev) => { AudioSys.seOn = ev.target.checked; });
+document.getElementById("fixTgl").addEventListener("change", (ev) => { game.bugFix = ev.target.checked; });
+</script>
+</body>
+</html>
